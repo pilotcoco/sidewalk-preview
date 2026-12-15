@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow,noarchive,noimageindex">
+<meta name="referrer" content="no-referrer">
+<title>SIDEWALK · Private preview</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;min-height:100dvh;display:grid;place-items:center;color:#272624;background:#f8f7f5;font:14px/1.5 -apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif}
+main{width:min(320px,calc(100% - 48px));margin:32px 0 10vh}
+h1{text-align:center;font:normal 43px/.98 "Times New Roman",serif;margin:0;letter-spacing:-2px;transform:scaleX(.78)}
+p{font-size:10px;text-transform:uppercase;letter-spacing:.23em;text-align:center;margin:14px 0 46px;color:#77746f}
+form{display:grid;gap:14px}
+label{font-weight:500;font-size:13px}
+input,button{font:inherit;border:0;color:inherit;background:none}
+.field{position:relative}
+input{border:1px solid #d1cfcb;background:#fff;width:100%;height:50px;padding:0 48px 0 15px;border-radius:8px;font-size:16px}
+input::placeholder{font-size:14px;color:#94928e}
+:focus-visible{outline:2px solid #716c61;outline-offset:2px}
+button{cursor:pointer}
+#eye{display:grid;place-content:center;position:absolute;top:1px;right:1px;width:48px;height:48px}
+svg{fill:none;stroke:#575653;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+#eye[aria-pressed=false] line{display:none}
+#enter{height:50px;background:#292826;color:white;border-radius:28px;font-weight:500;letter-spacing:.08em;transition:opacity .15s}
+#enter:disabled{opacity:.64;cursor:wait}
+output{font-size:13px;min-height:22px;text-align:center;color:#914531}
+</style>
+</head>
+<body>
+<main>
+<h1>SIDEWALK</h1>
+<p>Private preview</p>
+<form id="gate" novalidate>
+<label for="access">访问密码</label>
+<div class="field"><input type="password" id="access" placeholder="请输入密码" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="message">
+<button id="eye" type="button" aria-label="显示密码" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></div>
+<button id="enter" type="submit">进入演示</button>
+<output id="message" role="status" aria-live="polite"></output>
+</form>
+</main>
+<script>
+(()=>{
+'use strict';
+const meta={"rounds":1000000,"salt":"paGJH8k/M3PChiWus1lEd1+DsJaofYLf","wrapIV":"fjhgwyizqcViF29Y","wrapped":"gSQ1BJSm4K9dJJDlOE9MzHfP2T5qgFLu0NKdHDDqVNIjlnBKwUCr79JwNixfc1CS","iv":"2dz+cVVYLJjpWRL9","bundle":"preview-620e442c56c30012.bin"};
+const byId=id=>document.getElementById(id);
+const input=byId('access'),eye=byId('eye'),enter=byId('enter'),message=byId('message');
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const unlock=(iv,key,data)=>crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,data);
+eye.onclick=()=>{
+ const show=input.type==='password';
+ input.type=show?'text':'password';
+ eye.setAttribute('aria-pressed',String(show));
+ eye.setAttribute('aria-label',show?'隐藏密码':'显示密码');
+ input.focus();
+};
+input.oninput=()=>{message.textContent='';input.removeAttribute('aria-invalid')};
+byId('gate').onsubmit=async event=>{
+ event.preventDefault();
+ if(enter.disabled)return;
+ if(!input.value){message.textContent='请输入访问密码';input.focus();return}
+ if(!window.crypto?.subtle||!window.DecompressionStream){message.textContent='请使用新版 Safari 或 Chrome 打开';return}
+ enter.disabled=input.disabled=eye.disabled=true;
+ enter.textContent='验证中…';message.textContent='';
+ let stage='key';
+ try{
+  const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(input.value),'PBKDF2',false,['deriveKey']);
+  const wrap=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(meta.salt),iterations:meta.rounds,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt']);
+  const raw=await unlock(meta.wrapIV,wrap,bytes(meta.wrapped));
+  stage='load';input.value='';enter.textContent='正在打开演示…';
+  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
+  new Uint8Array(raw).fill(0);
+  const data=await loadBundle();
+  const content=await unlock(meta.iv,key,data);
+  const stream=new Blob([content]).stream().pipeThrough(new DecompressionStream('gzip'));
+  const html=await new Response(stream).text();
+  document.open();document.write(html);document.close();
+ }catch(error){
+  input.disabled=enter.disabled=eye.disabled=false;
+  enter.textContent='进入演示';
+  if(stage==='key'){message.textContent='密码不正确，请重试';input.setAttribute('aria-invalid','true');input.select()}
+  else message.textContent='加载失败，请检查网络后重试';
+  input.focus();
+ }
+};
+async function loadBundle(){
+ const r=await fetch(meta.bundle,{credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!r.ok)throw new Error('Unavailable');
+ return r.arrayBuffer();
+}
+})();
+</script>
+</body>
+</html>
