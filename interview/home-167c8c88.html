@@ -28,8 +28,9 @@ svg{fill:none;stroke:#575653;stroke-width:1.5;stroke-linecap:round;stroke-linejo
 output,#loading{grid-area:4/1;min-height:38px;font-size:13px}
 output{text-align:center;color:#914531}
 #loading{color:#5f625e;font-size:12px}
-#loading div{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
-#amount{font-variant-numeric:tabular-nums;color:#35483a}
+#loading div{display:flex;align-items:baseline;gap:8px;margin-bottom:8px;font-variant-numeric:tabular-nums}
+#transfer{white-space:nowrap;color:#686e68}
+#amount{margin-left:auto;color:#35483a;font-weight:600}
 progress{display:block;width:100%;height:4px;border:0;appearance:none;-webkit-appearance:none;overflow:hidden;background:#e2e2db;border-radius:4px;accent-color:#35483a}
 progress::-webkit-progress-bar{background:#e2e2db}
 progress::-webkit-progress-value{background:#35483a;border-radius:4px}
@@ -50,8 +51,8 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 <button id="eye" type="button" aria-label="显示密码" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></div>
 <button id="enter" type="submit">进入演示</button>
 <div id="loading" hidden>
-<div><span role="status" id="phase"></span><span id="amount"></span></div>
-<progress id="meter" aria-labelledby="phase"></progress>
+<div><span role="status" id="phase"></span><span id="transfer"></span><span id="amount"></span></div>
+<progress id="meter" aria-labelledby="phase" aria-describedby="transfer"></progress>
 </div>
 <output id="message" role="status" aria-live="polite"></output>
 </form>
@@ -59,23 +60,26 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 <script>
 (()=>{
 'use strict';
-const meta={"rounds":1000000,"salt":"yXbzGxylvoCel3yfVm2vyXngXaork6gn","wrapIV":"Z/FtN2vKCTbclnqv","wrapped":"O5T1Yd5zcYZjsWyLn/aCYpEmR0RUs8/SH1HemfLFX0toEMWf3WCTfYAL63m2IOJ5","iv":"+4/rMH5sOvxMYZRw","bundle":"preview-596fb4fec7c63991.bin"};
+const meta={"rounds":1000000,"salt":"yXbzGxylvoCel3yfVm2vyXngXaork6gn","wrapIV":"Z/FtN2vKCTbclnqv","wrapped":"O5T1Yd5zcYZjsWyLn/aCYpEmR0RUs8/SH1HemfLFX0toEMWf3WCTfYAL63m2IOJ5","iv":"+4/rMH5sOvxMYZRw","bundle":"preview-596fb4fec7c63991.bin","size":51024418};
 const byId=id=>document.getElementById(id);
 const input=byId('access'),eye=byId('eye'),enter=byId('enter'),message=byId('message');
-const loading=byId('loading'),phase=byId('phase'),amount=byId('amount'),meter=byId('meter');
-function showPhase(text){
+const loading=byId('loading'),phase=byId('phase'),transfer=byId('transfer'),amount=byId('amount'),meter=byId('meter');
+function showPhase(text,keepProgress=false){
  phase.textContent=text;
- amount.textContent='';
- meter.removeAttribute('value');
+ if(!keepProgress){
+  transfer.textContent=amount.textContent='';
+  meter.removeAttribute('value');
+ }
  loading.hidden=false;
 }
+const mb=n=>(n/1e6).toFixed(1)+' MB';
 function report(received,total){
- const mb=n=>(n/1e6).toFixed(1);
+ transfer.textContent=total>0?mb(received)+' / '+mb(total):mb(received);
  if(total>0){
   meter.max=total;
   meter.value=received;
   amount.textContent=Math.floor(100*received/total)+'%';
- }else amount.textContent=mb(received)+' MB';
+ }
 }
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const unlock=(iv,key,data)=>crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,data);
@@ -103,7 +107,7 @@ byId('gate').onsubmit=async event=>{
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
   new Uint8Array(raw).fill(0);
   const content=await openPreview(key);
-  showPhase('正在准备页面');
+  showPhase('正在准备页面',true);
   const stream=new Blob([content]).stream().pipeThrough(new DecompressionStream('gzip'));
   const html=await new Response(stream).text();
   document.open();document.write(html);document.close();
@@ -130,7 +134,7 @@ async function openPreview(key){
   catch{reloadBundle=true;await cache.delete(meta.bundle).catch(()=>{})}
  }
  const data=await loadBundle();
- showPhase('正在解密演示');
+ showPhase('正在解密演示',true);
  let content;
  try{content=await unlock(meta.iv,key,data)}
  catch(error){reloadBundle=true;throw error}
@@ -149,12 +153,16 @@ async function loadBundle(){
  const response=await fetch(meta.bundle,{cache:reloadBundle?'reload':'force-cache',credentials:'omit',referrerPolicy:'no-referrer'});
  if(!response.ok)throw new Error('Unavailable');
  showPhase('正在下载演示');
- if(!response.body?.getReader)return response.arrayBuffer();
+ const total=meta.size||(!response.headers.get('content-encoding')&&Number(response.headers.get('content-length')))||0;
+ report(0,total);
+ if(!response.body?.getReader){
+  const data=await response.arrayBuffer();
+  report(data.byteLength,data.byteLength);
+  return data;
+ }
  const reader=response.body.getReader();
- const total=response.headers.get('content-encoding')?0:Number(response.headers.get('content-length'))||0;
  const buffer=total?new Uint8Array(total):null,parts=[];
  let received=0,lastPaint=0;
- report(0,total);
  for(;;){
   const {done,value}=await reader.read();
   if(done)break;
@@ -167,7 +175,7 @@ async function loadBundle(){
   }
  }
  if(total&&received!==total)throw new Error('Incomplete download');
- report(received,total);
+ report(received,total||received);
  return buffer?buffer.buffer:new Blob(parts).arrayBuffer();
 }
 })();
