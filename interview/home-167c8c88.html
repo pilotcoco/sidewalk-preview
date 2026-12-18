@@ -25,7 +25,19 @@ svg{fill:none;stroke:#575653;stroke-width:1.5;stroke-linecap:round;stroke-linejo
 #eye[aria-pressed=false] line{display:none}
 #enter{height:50px;background:#292826;color:white;border-radius:28px;font-weight:500;letter-spacing:.08em;transition:opacity .15s}
 #enter:disabled{opacity:.64;cursor:wait}
-output{font-size:13px;min-height:22px;text-align:center;color:#914531}
+output,#loading{grid-area:4/1;min-height:38px;font-size:13px}
+output{text-align:center;color:#914531}
+#loading{color:#5f625e;font-size:12px}
+#loading div{display:flex;justify-content:space-between;align-items:baseline;margin-bottom:8px}
+#amount{font-variant-numeric:tabular-nums;color:#35483a}
+progress{display:block;width:100%;height:4px;border:0;appearance:none;-webkit-appearance:none;overflow:hidden;background:#e2e2db;border-radius:4px;accent-color:#35483a}
+progress::-webkit-progress-bar{background:#e2e2db}
+progress::-webkit-progress-value{background:#35483a;border-radius:4px}
+progress::-moz-progress-bar{background:#35483a;border-radius:4px}
+progress:indeterminate{background:linear-gradient(90deg,#e2e2db 25%,#728678 50%,#e2e2db 75%) 100% 0/220% 100%;animation:working 1.25s ease-in-out infinite}
+progress:indeterminate::-webkit-progress-bar{background:transparent}
+@keyframes working{to{background-position:-100% 0}}
+@media(prefers-reduced-motion:reduce){progress:indeterminate{animation:none;background:#96a79b}}
 </style>
 </head>
 <body>
@@ -37,6 +49,10 @@ output{font-size:13px;min-height:22px;text-align:center;color:#914531}
 <div class="field"><input type="password" id="access" placeholder="请输入密码" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="message">
 <button id="eye" type="button" aria-label="显示密码" aria-pressed="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><line x1="3" y1="3" x2="21" y2="21"/></svg></button></div>
 <button id="enter" type="submit">进入演示</button>
+<div id="loading" hidden>
+<div><span role="status" id="phase"></span><span id="amount"></span></div>
+<progress id="meter" aria-labelledby="phase"></progress>
+</div>
 <output id="message" role="status" aria-live="polite"></output>
 </form>
 </main>
@@ -46,6 +62,21 @@ output{font-size:13px;min-height:22px;text-align:center;color:#914531}
 const meta={"rounds":1000000,"salt":"fG2Y2Is7Rs8RffCzctNMnZFDa0mCgl4x","wrapIV":"oYKynP8q+U78D8ha","wrapped":"UyC3db3zMeUwYo2Zeoj0tkZ76Vo9ZWuKXJjd5YndR+P+3SPth9b2+LjnJ3bXUfvL","iv":"29kQXLHB8YBiLojI","bundle":"preview-1810ed05a165667c.bin"};
 const byId=id=>document.getElementById(id);
 const input=byId('access'),eye=byId('eye'),enter=byId('enter'),message=byId('message');
+const loading=byId('loading'),phase=byId('phase'),amount=byId('amount'),meter=byId('meter');
+function showPhase(text){
+ phase.textContent=text;
+ amount.textContent='';
+ meter.removeAttribute('value');
+ loading.hidden=false;
+}
+function report(received,total){
+ const mb=n=>(n/1e6).toFixed(1);
+ if(total>0){
+  meter.max=total;
+  meter.value=received;
+  amount.textContent=Math.floor(100*received/total)+'%';
+ }else amount.textContent=mb(received)+' MB';
+}
 const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const unlock=(iv,key,data)=>crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(iv)},key,data);
 eye.onclick=()=>{
@@ -62,21 +93,22 @@ byId('gate').onsubmit=async event=>{
  if(!input.value){message.textContent='请输入访问密码';input.focus();return}
  if(!window.crypto?.subtle||!window.DecompressionStream){message.textContent='请使用新版 Safari 或 Chrome 打开';return}
  enter.disabled=input.disabled=eye.disabled=true;
- enter.textContent='验证中…';message.textContent='';
+ enter.textContent='正在打开…';message.textContent='';showPhase('正在验证密码');
  let stage='key';
  try{
   const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(input.value),'PBKDF2',false,['deriveKey']);
   const wrap=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(meta.salt),iterations:meta.rounds,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt']);
   const raw=await unlock(meta.wrapIV,wrap,bytes(meta.wrapped));
-  stage='load';input.value='';enter.textContent='正在打开演示…';
+  stage='load';input.value='';showPhase('正在检查本地缓存');
   const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
   new Uint8Array(raw).fill(0);
-  const data=await loadBundle();
-  const content=await unlock(meta.iv,key,data);
+  const content=await openPreview(key);
+  showPhase('正在准备页面');
   const stream=new Blob([content]).stream().pipeThrough(new DecompressionStream('gzip'));
   const html=await new Response(stream).text();
   document.open();document.write(html);document.close();
  }catch(error){
+  loading.hidden=true;
   input.disabled=enter.disabled=eye.disabled=false;
   enter.textContent='进入演示';
   if(stage==='key'){message.textContent='密码不正确，请重试';input.setAttribute('aria-invalid','true');input.select()}
@@ -84,10 +116,59 @@ byId('gate').onsubmit=async event=>{
   input.focus();
  }
 };
+// Only keep the authenticated ciphertext. The password and key never go to storage.
+let reloadBundle=false;
+async function openPreview(key){
+ let cache,cached;
+ try{
+  cache=await caches.open('sidewalk-interview-cipher-v1');
+  cached=await cache.match(meta.bundle);
+ }catch{} // Private browsing and storage restrictions must not block the preview.
+ if(cached){
+  showPhase('正在打开已缓存的演示');
+  try{return await unlock(meta.iv,key,await cached.arrayBuffer())}
+  catch{reloadBundle=true;await cache.delete(meta.bundle).catch(()=>{})}
+ }
+ const data=await loadBundle();
+ showPhase('正在解密演示');
+ let content;
+ try{content=await unlock(meta.iv,key,data)}
+ catch(error){reloadBundle=true;throw error}
+ if(cache)remember(cache,data).catch(()=>{});
+ return content;
+}
+async function remember(cache,data){
+ const url=new URL(meta.bundle,location.href).href;
+ const entries=await cache.keys();
+ await cache.put(url,new Response(data,{headers:{'Content-Type':'application/octet-stream'}}));
+ await Promise.all(entries.filter(entry=>entry.url!==url).map(entry=>cache.delete(entry)));
+}
 async function loadBundle(){
- const r=await fetch(meta.bundle,{credentials:'omit',referrerPolicy:'no-referrer'});
- if(!r.ok)throw new Error('Unavailable');
- return r.arrayBuffer();
+ showPhase('正在连接…');
+ // The URL includes the ciphertext digest. A new edition always gets a new URL.
+ const response=await fetch(meta.bundle,{cache:reloadBundle?'reload':'force-cache',credentials:'omit',referrerPolicy:'no-referrer'});
+ if(!response.ok)throw new Error('Unavailable');
+ showPhase('正在下载演示');
+ if(!response.body?.getReader)return response.arrayBuffer();
+ const reader=response.body.getReader();
+ const total=response.headers.get('content-encoding')?0:Number(response.headers.get('content-length'))||0;
+ const buffer=total?new Uint8Array(total):null,parts=[];
+ let received=0,lastPaint=0;
+ report(0,total);
+ for(;;){
+  const {done,value}=await reader.read();
+  if(done)break;
+  if(buffer)buffer.set(value,received);
+  else parts.push(value);
+  received+=value.byteLength;
+  if(performance.now()-lastPaint>=75){
+   report(received,total);
+   lastPaint=performance.now();
+  }
+ }
+ if(total&&received!==total)throw new Error('Incomplete download');
+ report(received,total);
+ return buffer?buffer.buffer:new Blob(parts).arrayBuffer();
 }
 })();
 </script>
