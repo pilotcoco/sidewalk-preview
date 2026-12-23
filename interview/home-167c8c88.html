@@ -111,6 +111,15 @@ byId('gate').onsubmit=async event=>{
   const stream=new Blob([content]).stream().pipeThrough(new DecompressionStream('gzip'));
   const html=await new Response(stream).text();
   document.open();document.write(html);document.close();
+  // Apply this presentation update after unlock, keeping the cached media bundle.
+  const theme=document.createElement('style');
+  theme.textContent=`
+.knit-overview .heart{grid-row:2;top:-9px}
+.knit-maker{min-height:32px;padding:4px 8px;background:#f3f3f3;border-radius:6px}
+.knit-maker::before{inset:-6px 0}
+.knit-maker .shop-mark[data-brand="sage-studio"]{mix-blend-mode:multiply}
+`;
+  document.head.append(theme);
  }catch(error){
   loading.hidden=true;
   input.disabled=enter.disabled=eye.disabled=false;
