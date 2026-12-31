@@ -13,6 +13,9 @@ main{width:min(320px,calc(100% - 48px));margin:32px 0 10vh}
 h1{text-align:center;font:normal 43px/.98 "Times New Roman",serif;margin:0;letter-spacing:-2px;transform:scaleX(.78)}
 p{font-size:10px;letter-spacing:.23em;text-align:center;margin:14px 0 46px;color:#77746f}
 form{display:grid;gap:14px}
+form.invited{margin-top:-12px}
+form.invited>:not(#loading){display:none}
+form.invited #loading{grid-area:auto}
 label{font-weight:500;font-size:13px}
 input,button{font:inherit;border:0;color:inherit;background:none}
 .field{position:relative}
@@ -60,7 +63,7 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 <script>
 (()=>{
 'use strict';
-const meta={"rounds":1000000,"salt":"z5lwZxf8JVQuHQPtQad/zWKdCegFxFUo","wrapIV":"v5qV9gJr18WYtIZr","wrapped":"L688JfpmrJZ8cv98IOT8cDVtkELHsJeabeZM4yCBL7MQEZuProRO7glL6Hn0HcNe","iv":"bwnK+rSf6pEApSff","bundle":"preview-3e4a73c3ba08b023.bin","size":72770488};
+const meta={"format":"split-v1","rounds":1000000,"salt":"Zo7cP1iX9quFLB04YYl0Ko1mhTLgznPx","wrapIV":"fBiKsjqHQSPxpXvx","wrapped":"LxEel3Zl5pEdVMjttyQDFMvjZr5EDCou8WRP0EqS8EwJGWB4aqdWlRsFtqyace2k","iv":"z628irY2M5XngYdJ","bundle":"preview-b652fb5fa9eec9f5.bin","size":369832,"invite":{"wrapIV":"DcG61RGvLkS2hLDH","wrapped":"DGAN6oBB3HUuLs0ylYbwBfifdB0Vk6/r76nHIfsBr6+CzpJvyiMhm9mSA26apQ6o"}};
 const byId=id=>document.getElementById(id);
 const input=byId('access'),eye=byId('eye'),enter=byId('enter'),message=byId('message');
 const loading=byId('loading'),phase=byId('phase'),transfer=byId('transfer'),amount=byId('amount'),meter=byId('meter');
@@ -91,35 +94,45 @@ eye.onclick=()=>{
  input.focus();
 };
 input.oninput=()=>{message.textContent='';input.removeAttribute('aria-invalid')};
-byId('gate').onsubmit=async event=>{
- event.preventDefault();
+const gate=byId('gate');
+gate.onsubmit=event=>{event.preventDefault();openGate()};
+async function openGate(ticket){
  if(enter.disabled)return;
- if(!input.value){message.textContent='请输入访问密码';input.focus();return}
+ if(!ticket&&!input.value){message.textContent='请输入访问密码';input.focus();return}
  if(!window.crypto?.subtle||!window.DecompressionStream){message.textContent='请使用新版 Safari 或 Chrome 打开';return}
+ if(ticket)gate.classList.add('invited');
  enter.disabled=input.disabled=eye.disabled=true;
- enter.textContent='正在打开…';message.textContent='';showPhase('正在验证密码');
+ enter.textContent='正在打开…';message.textContent='';showPhase(ticket?'正在打开演示':'正在验证密码');
  let stage='key';
  try{
-  const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(input.value),'PBKDF2',false,['deriveKey']);
-  const wrap=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(meta.salt),iterations:meta.rounds,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['decrypt']);
-  const raw=await unlock(meta.wrapIV,wrap,bytes(meta.wrapped));
+  let wrap;
+  if(ticket){
+   const secret=bytes(ticket.replace(/-/g,'+').replace(/_/g,'/')+'=');
+   wrap=await crypto.subtle.importKey('raw',secret,'AES-GCM',false,['unwrapKey']);
+   secret.fill(0);
+  }else{
+   const material=await crypto.subtle.importKey('raw',new TextEncoder().encode(input.value),'PBKDF2',false,['deriveKey']);
+   wrap=await crypto.subtle.deriveKey({name:'PBKDF2',salt:bytes(meta.salt),iterations:meta.rounds,hash:'SHA-256'},material,{name:'AES-GCM',length:256},false,['unwrapKey']);
+  }
+  const envelope=ticket?meta.invite:meta;
+  const key=await crypto.subtle.unwrapKey('raw',bytes(envelope.wrapped),wrap,{name:'AES-GCM',iv:bytes(envelope.wrapIV)},'AES-GCM',false,['decrypt']);
   stage='load';input.value='';showPhase('正在检查本地缓存');
-  const key=await crypto.subtle.importKey('raw',raw,'AES-GCM',false,['decrypt']);
-  new Uint8Array(raw).fill(0);
   const content=await openPreview(key);
   showPhase('正在准备页面',true);
   const stream=new Blob([content]).stream().pipeThrough(new DecompressionStream('gzip'));
   const html=await new Response(stream).text();
-  document.open();document.write(html);document.close();
+  document.open();document.write(html);document.close();document.dispatchEvent(new CustomEvent('preview-unlocked',{detail:key}));
  }catch(error){
+  gate.classList.remove('invited');
   loading.hidden=true;
   input.disabled=enter.disabled=eye.disabled=false;
   enter.textContent='进入演示';
-  if(stage==='key'){message.textContent='密码不正确，请重试';input.setAttribute('aria-invalid','true');input.select()}
+  if(ticket)message.textContent=stage==='key'?'此链接已失效，请使用新链接或输入密码':'加载失败，请重新打开邀请链接';
+  else if(stage==='key'){message.textContent='密码不正确，请重试';input.setAttribute('aria-invalid','true');input.select()}
   else message.textContent='加载失败，请检查网络后重试';
   input.focus();
  }
-};
+}
 // Only keep the authenticated ciphertext. The password and key never go to storage.
 let reloadBundle=false;
 async function openPreview(key){
@@ -177,6 +190,13 @@ async function loadBundle(){
  if(total&&received!==total)throw new Error('Incomplete download');
  report(received,total||received);
  return buffer?buffer.buffer:new Blob(parts).arrayBuffer();
+}
+// A guest link carries a separate, per-release capability in the fragment only.
+if(location.hash.startsWith('#invite=')){
+ const match=/^#invite=([\w-]{43})$/.exec(location.hash);
+ history.replaceState(null,'',location.pathname+location.search);
+ if(match&&meta.invite)openGate(match[1]);
+ else message.textContent='此链接已失效，请使用新链接或输入密码';
 }
 })();
 </script>
