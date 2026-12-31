@@ -63,7 +63,7 @@ progress:indeterminate::-webkit-progress-bar{background:transparent}
 <script>
 (()=>{
 'use strict';
-const meta={"format":"split-v1","rounds":1000000,"salt":"Zo7cP1iX9quFLB04YYl0Ko1mhTLgznPx","wrapIV":"fBiKsjqHQSPxpXvx","wrapped":"LxEel3Zl5pEdVMjttyQDFMvjZr5EDCou8WRP0EqS8EwJGWB4aqdWlRsFtqyace2k","iv":"z628irY2M5XngYdJ","bundle":"preview-b652fb5fa9eec9f5.bin","size":369832,"invite":{"wrapIV":"DcG61RGvLkS2hLDH","wrapped":"DGAN6oBB3HUuLs0ylYbwBfifdB0Vk6/r76nHIfsBr6+CzpJvyiMhm9mSA26apQ6o"}};
+const meta={"rounds":1000000,"salt":"pf2aARulu4Rfuq44nSpCUTR+j/MNB1yN","wrapIV":"eZI+39fb158I1VJD","wrapped":"EekqTOJggXqRj+b/Ns7+ZnChOJiWi6icOtLIu70voVpJ91icwEZFE+QB/VQWnWw9","iv":"NvmfJH+5UvqXPJwt","bundle":"preview-def6997e6540dc31.bin","size":50588428};
 const byId=id=>document.getElementById(id);
 const input=byId('access'),eye=byId('eye'),enter=byId('enter'),message=byId('message');
 const loading=byId('loading'),phase=byId('phase'),transfer=byId('transfer'),amount=byId('amount'),meter=byId('meter');
@@ -121,7 +121,7 @@ async function openGate(ticket){
   showPhase('正在准备页面',true);
   const stream=new Blob([content]).stream().pipeThrough(new DecompressionStream('gzip'));
   const html=await new Response(stream).text();
-  document.open();document.write(html);document.close();document.dispatchEvent(new CustomEvent('preview-unlocked',{detail:key}));
+  document.open();document.write(html);document.close();
  }catch(error){
   gate.classList.remove('invited');
   loading.hidden=true;
@@ -196,7 +196,7 @@ if(location.hash.startsWith('#invite=')){
  const match=/^#invite=([\w-]{43})$/.exec(location.hash);
  history.replaceState(null,'',location.pathname+location.search);
  if(match&&meta.invite)openGate(match[1]);
- else message.textContent='此链接已失效，请使用新链接或输入密码';
+ else if(meta.invite)message.textContent='此链接已失效，请使用新链接或输入密码';
 }
 })();
 </script>
